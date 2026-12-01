@@ -58,8 +58,11 @@ export const authRoutes = new Hono<AppEnv>();
  * JWT that we verify ourselves against Google's published signing keys,
  * so no client secret ever has to be stored.
  */
+/** Secrets set from some shells can carry a BOM or trailing newline. */
+const clientIdOf = (c: Context<AppEnv>) => (c.env.GOOGLE_CLIENT_ID ?? "").replace(/^﻿/, "").trim();
+
 authRoutes.get("/login", async (c) => {
-  if (!c.env.GOOGLE_CLIENT_ID) return c.text("Google Sign-In is not configured", 500);
+  if (!clientIdOf(c)) return c.text("Google Sign-In is not configured", 500);
   const origin = new URL(c.req.url).origin;
   const state = randomToken(16);
   const nonce = randomToken(16);
@@ -70,7 +73,7 @@ authRoutes.get("/login", async (c) => {
   });
 
   const params = new URLSearchParams({
-    client_id: c.env.GOOGLE_CLIENT_ID,
+    client_id: clientIdOf(c),
     redirect_uri: `${origin}/api/auth/callback`,
     response_type: "id_token",
     response_mode: "form_post",
@@ -96,7 +99,7 @@ authRoutes.post("/callback", async (c) => {
     return c.redirect("/?login=failed", 303);
   }
 
-  const claims = await verifyGoogleIdToken(idToken, c.env.GOOGLE_CLIENT_ID).catch((e) => {
+  const claims = await verifyGoogleIdToken(idToken, clientIdOf(c)).catch((e) => {
     console.error("id_token verification failed", e);
     return null;
   });

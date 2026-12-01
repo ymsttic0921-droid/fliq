@@ -259,7 +259,9 @@ test.describe("API & auth", () => {
     await expect(page).toHaveURL(/accounts\.google\.com/);
     // An unregistered redirect URI / bad client shows Google's error page instead of the sign-in form.
     await expect(page.locator("body")).not.toContainText(/redirect_uri_mismatch|invalid_client|Error 400|Error 401/);
-    await expect(page.locator('input[type="email"]')).toBeVisible({ timeout: 15000 });
+    // Google's account chooser names our app's domain when the client + redirect URI are valid.
+    await expect(page.locator("body")).toContainText(new URL(process.env.BASE_URL!).hostname.split(".").slice(-3).join("."), { timeout: 15000 });
+    await expect(page.locator("#identifierId, input[type=email], [data-identifier]").first()).toBeVisible();
   });
 
   test("callback rejects forged state and forged tokens", async ({ request }) => {
