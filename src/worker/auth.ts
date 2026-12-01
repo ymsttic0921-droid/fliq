@@ -52,78 +52,110 @@ async function startSession(c: Context<AppEnv>, user: User) {
 
 export const authRoutes = new Hono<AppEnv>();
 
-/** Step 1: redirect to Google with state + PKCE. */
+/**
+ * Google Sign-In via OpenID Connect (response_type=id_token, form_post).
+ * Only the public client ID is needed: the ID token Google posts back is a
+ * JWT that we verify ourselves against Google's published signing keys,
+ * so no client secret ever has to be stored.
+ */
 authRoutes.get("/login", async (c) => {
-  if (!c.env.GOOGLE_CLIENT_ID) return c.text("Google OAuth is not configured", 500);
+  if (!c.env.GOOGLE_CLIENT_ID) return c.text("Google Sign-In is not configured", 500);
   const origin = new URL(c.req.url).origin;
   const state = randomToken(16);
-  const verifier = randomToken(32);
-  const challenge = await sha256(verifier);
+  const nonce = randomToken(16);
 
-  setCookie(c, OAUTH_COOKIE, `${state}.${verifier}`, {
-    path: "/api/auth", httpOnly: true, secure: isSecure(c), sameSite: "Lax", maxAge: 600,
+  // Google POSTs back cross-site, so this short-lived cookie must be SameSite=None.
+  setCookie(c, OAUTH_COOKIE, `${state}.${nonce}`, {
+    path: "/api/auth", httpOnly: true, secure: true, sameSite: "None", maxAge: 600,
   });
 
   const params = new URLSearchParams({
     client_id: c.env.GOOGLE_CLIENT_ID,
     redirect_uri: `${origin}/api/auth/callback`,
-    response_type: "code",
+    response_type: "id_token",
+    response_mode: "form_post",
     scope: "openid email profile",
     state,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
+    nonce,
     prompt: "select_account",
   });
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
 });
 
-/** Step 2: Google redirects back; exchange code for tokens. */
-authRoutes.get("/callback", async (c) => {
-  const url = new URL(c.req.url);
-  const code = url.searchParams.get("code");
-  const state = url.searchParams.get("state");
-  const [savedState, verifier] = (getCookie(c, OAUTH_COOKIE) ?? "").split(".");
-  deleteCookie(c, OAUTH_COOKIE, { path: "/api/auth" });
+// User cancelled / error responses may come back as a plain GET.
+authRoutes.get("/callback", (c) => c.redirect("/?login=failed"));
 
-  if (!code || !state || !savedState || state !== savedState || !verifier) {
-    return c.redirect("/?login=failed");
+authRoutes.post("/callback", async (c) => {
+  const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+  const idToken = typeof form.id_token === "string" ? form.id_token : "";
+  const state = typeof form.state === "string" ? form.state : "";
+  const [savedState, nonce] = (getCookie(c, OAUTH_COOKIE) ?? "").split(".");
+  deleteCookie(c, OAUTH_COOKIE, { path: "/api/auth", secure: true, sameSite: "None" });
+
+  if (!idToken || !state || !savedState || state !== savedState || !nonce) {
+    return c.redirect("/?login=failed", 303);
   }
 
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      code,
-      client_id: c.env.GOOGLE_CLIENT_ID,
-      client_secret: c.env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: `${url.origin}/api/auth/callback`,
-      grant_type: "authorization_code",
-      code_verifier: verifier,
-    }),
+  const claims = await verifyGoogleIdToken(idToken, c.env.GOOGLE_CLIENT_ID).catch((e) => {
+    console.error("id_token verification failed", e);
+    return null;
   });
-  if (!tokenRes.ok) {
-    console.error("token exchange failed", tokenRes.status, await tokenRes.text());
-    return c.redirect("/?login=failed");
+  if (!claims || claims.nonce !== nonce || !claims.email || claims.email_verified === false) {
+    return c.redirect("/?login=failed", 303);
   }
-  const { access_token } = await tokenRes.json<{ access_token: string }>();
-
-  const infoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
-    headers: { authorization: `Bearer ${access_token}` },
-  });
-  if (!infoRes.ok) return c.redirect("/?login=failed");
-  const info = await infoRes.json<{
-    sub: string; email: string; email_verified?: boolean; name?: string; picture?: string;
-  }>();
-  if (!info.sub || !info.email) return c.redirect("/?login=failed");
 
   await startSession(c, {
-    id: `google:${info.sub}`,
-    email: info.email,
-    name: info.name ?? null,
-    picture: info.picture ?? null,
+    id: `google:${claims.sub}`,
+    email: claims.email,
+    name: claims.name ?? null,
+    picture: claims.picture ?? null,
   });
-  return c.redirect("/");
+  return c.redirect("/", 303);
 });
+
+type GoogleClaims = {
+  iss: string; aud: string; sub: string; exp: number; iat: number; nonce?: string;
+  email?: string; email_verified?: boolean; name?: string; picture?: string;
+};
+
+let jwksCache: { keys: JsonWebKey[]; until: number } | null = null;
+
+async function googleKeys(): Promise<(JsonWebKey & { kid?: string })[]> {
+  if (jwksCache && jwksCache.until > Date.now()) return jwksCache.keys;
+  const res = await fetch("https://www.googleapis.com/oauth2/v3/certs");
+  if (!res.ok) throw new Error(`jwks ${res.status}`);
+  const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get("cache-control") ?? "")?.[1] ?? 3600);
+  const { keys } = await res.json<{ keys: JsonWebKey[] }>();
+  jwksCache = { keys, until: Date.now() + maxAge * 1000 };
+  return keys;
+}
+
+const b64urlDecode = (s: string) =>
+  Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (ch) => ch.charCodeAt(0));
+
+/** Verify signature (RS256 against Google JWKS), issuer, audience and expiry. */
+export async function verifyGoogleIdToken(token: string, clientId: string): Promise<GoogleClaims> {
+  const [h, p, s] = token.split(".");
+  if (!h || !p || !s) throw new Error("malformed");
+  const header = JSON.parse(new TextDecoder().decode(b64urlDecode(h))) as { alg: string; kid: string };
+  if (header.alg !== "RS256") throw new Error("alg");
+  const jwk = (await googleKeys()).find((k) => (k as { kid?: string }).kid === header.kid);
+  if (!jwk) throw new Error("unknown kid");
+  const key = await crypto.subtle.importKey(
+    "jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"],
+  );
+  const ok = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5", key, b64urlDecode(s), new TextEncoder().encode(`${h}.${p}`),
+  );
+  if (!ok) throw new Error("bad signature");
+  const claims = JSON.parse(new TextDecoder().decode(b64urlDecode(p))) as GoogleClaims;
+  const now = Math.floor(Date.now() / 1000);
+  if (claims.iss !== "https://accounts.google.com" && claims.iss !== "accounts.google.com") throw new Error("iss");
+  if (claims.aud !== clientId) throw new Error("aud");
+  if (claims.exp < now - 60) throw new Error("expired");
+  return claims;
+}
+
 
 authRoutes.post("/logout", async (c) => {
   const token = getCookie(c, SESSION_COOKIE);

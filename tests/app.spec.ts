@@ -238,21 +238,43 @@ test.describe("API & auth", () => {
     expect((await request.post("/api/auth/dev-login")).status()).toBe(404);
   });
 
-  test("login starts Google OAuth with PKCE", async ({ request }) => {
+  test("login starts Google Sign-In (OIDC id_token + state + nonce)", async ({ request }) => {
     test.skip(!isRemote, "needs GOOGLE_CLIENT_ID (remote)");
     const res = await request.get("/api/auth/login", { maxRedirects: 0 });
     expect(res.status()).toBe(302);
     const loc = new URL(res.headers()["location"]);
     expect(loc.host).toBe("accounts.google.com");
-    expect(loc.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(loc.searchParams.get("response_type")).toBe("id_token");
+    expect(loc.searchParams.get("response_mode")).toBe("form_post");
+    expect(loc.searchParams.get("nonce")).toBeTruthy();
+    expect(loc.searchParams.get("state")).toBeTruthy();
     expect(loc.searchParams.get("redirect_uri")).toBe(new URL("/api/auth/callback", process.env.BASE_URL).toString());
     expect(loc.searchParams.get("scope")).toBe("openid email profile");
+    expect(res.headers()["set-cookie"]).toMatch(/oauth=.*HttpOnly.*Secure.*SameSite=None/i);
   });
 
-  test("callback with a forged state is rejected", async ({ request }) => {
-    const res = await request.get("/api/auth/callback?code=x&state=forged", { maxRedirects: 0 });
-    expect(res.status()).toBe(302);
-    expect(res.headers()["location"]).toContain("login=failed");
+  test("Google's sign-in page accepts our client and redirect URI", async ({ page }) => {
+    test.skip(!isRemote, "remote only");
+    await page.goto("/api/auth/login");
+    await expect(page).toHaveURL(/accounts\.google\.com/);
+    // An unregistered redirect URI / bad client shows Google's error page instead of the sign-in form.
+    await expect(page.locator("body")).not.toContainText(/redirect_uri_mismatch|invalid_client|Error 400|Error 401/);
+    await expect(page.locator('input[type="email"]')).toBeVisible({ timeout: 15000 });
+  });
+
+  test("callback rejects forged state and forged tokens", async ({ request }) => {
+    const get = await request.get("/api/auth/callback?code=x&state=forged", { maxRedirects: 0 });
+    expect(get.status()).toBe(302);
+    expect(get.headers()["location"]).toContain("login=failed");
+
+    const fake = ["eyJhbGciOiJSUzI1NiIsImtpZCI6IngifQ", "eyJzdWIiOiJ4In0", "c2ln"].join(".");
+    const post = await request.post("/api/auth/callback", {
+      form: { id_token: fake, state: "forged" }, maxRedirects: 0,
+      headers: { cookie: "oauth=forged.nonce" },
+    });
+    expect(post.status()).toBe(303);
+    expect(post.headers()["location"]).toContain("login=failed");
+    expect(await (await request.get("/api/me")).json()).toEqual({ user: null });
   });
 });
 

@@ -27,7 +27,7 @@
 | DB | **Cloudflare D1** | Workers から同一ネットワークで叩ける SQLite。タスクのような小さな構造化データに十分で、マイグレーションも `wrangler d1 migrations` で管理できる。KV は結果整合で「別端末で即反映」に弱く、Durable Objects はこの規模には過剰。 |
 | AI | **Workers AI** (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`) | 指定どおり。日本語を扱え、JSON Schema 指定の構造化出力に対応したモデルの中で応答が速い fp8-fast 版を採用。モデル名は `AI_MODEL` 変数で差し替え可能。 |
 | API | **Hono** | Workers 向けに設計された超軽量ルーター（依存なし・数 KB）。Cookie ヘルパーや型付き Bindings があり、Express 風に書ける。 |
-| 認証 | **Google OAuth 2.0（自前実装, PKCE + state）** | 要件が Google のみなので、Auth.js 等の汎用ライブラリを入れず約 150 行で実装。セッショントークンは HttpOnly Cookie、DB には SHA-256 ハッシュのみ保存（DB 流出時もトークンを使えない）。 |
+| 認証 | **Google Sign-In（OpenID Connect, 自前実装）** | 要件が Google のみなので、Auth.js 等の汎用ライブラリを入れず約 150 行で実装。`response_type=id_token` + `form_post` で受け取った ID トークン（JWT）を、Google の公開鍵（JWKS）で Worker 内で署名検証し、`iss`/`aud`/`exp`/`nonce`/`state` も確認する。**クライアントシークレットが不要**なので、漏えいリスクのある秘密情報をどこにも保存しない。セッショントークンは HttpOnly Cookie、DB には SHA-256 ハッシュのみ保存（DB 流出時もトークンを使えない）。 |
 | フロント | **React 19 + Vite** | `@cloudflare/vite-plugin` で Vite 開発サーバー内に本物の Workers ランタイム（workerd）が立ち、フロントと API を 1 コマンドで同時開発できる。 |
 | アニメーション | **Motion (旧 Framer Motion)** | フリックに必要な「ドラッグ＋速度判定＋スプリング」、リストの追加/削除のレイアウトアニメーション（`layout` / `AnimatePresence`）、タブのインジケーター移動（`layoutId`）を宣言的に書ける。`reducedMotion="user"` で OS の視差効果を減らす設定も尊重。 |
 | スタイル | **素の CSS（CSS 変数）** | Liquid Glass は `backdrop-filter`・多層 `box-shadow`・疑似要素のハイライト/縁の屈折表現の組み合わせで、ユーティリティ CSS よりも直接書く方が読みやすく軽い。 |
@@ -58,13 +58,12 @@ Workers AI をローカルでも本物で使う場合は `wrangler login` 後に
 npx wrangler login
 npx wrangler d1 create fliq-db          # 出力された database_id を wrangler.jsonc に設定
 npx wrangler d1 migrations apply fliq-db --remote
-npx wrangler secret put GOOGLE_CLIENT_ID
-npx wrangler secret put GOOGLE_CLIENT_SECRET
+npx wrangler secret put GOOGLE_CLIENT_ID   # クライアントシークレットは不要
 npm run deploy
 BASE_URL=https://<your-worker>.workers.dev npx playwright test   # 本番 E2E
 ```
 
-Google Cloud Console で OAuth クライアント（ウェブアプリケーション）を作成し、承認済みリダイレクト URI に `https://<your-worker>.workers.dev/api/auth/callback`（ローカルで試すなら `http://localhost:5173/api/auth/callback` も）を登録してください。
+Google Cloud Console で OAuth クライアント（ウェブアプリケーション）を作成し、承認済みリダイレクト URI に `https://<your-worker>.workers.dev/api/auth/callback` を登録してください。自分だけで使う場合はアプリを「テスト」のままにして、自分のアカウントをテストユーザーに追加すれば十分です。
 
 ## 構成
 

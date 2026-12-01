@@ -1,4 +1,5 @@
 GOOGLE_CLIENT_ID=xxxxxxxx.apps.googleusercontent.com
-GOOGLE_CLIENT_SECRET=xxxxxxxx
 # Local E2E only: enables POST /api/auth/dev-login on localhost. Never set in production.
 DEV_LOGIN=1
+# Local E2E only: deterministic AI stub instead of Workers AI (remove and use CF_REMOTE=1 for real AI).
+AI_STUB=1

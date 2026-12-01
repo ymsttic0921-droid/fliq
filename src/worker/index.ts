@@ -7,7 +7,6 @@ export type Env = {
   AI: Ai;
   AI_MODEL: string;
   GOOGLE_CLIENT_ID: string;
-  GOOGLE_CLIENT_SECRET: string;
   DEV_LOGIN?: string;
   AI_STUB?: string;
 };
