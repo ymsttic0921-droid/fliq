@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "fliq-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "a36137fb-8fdf-45b7-9b78-2be5e5c455f1",
       "migrations_dir": "migrations"
     }
   ],
