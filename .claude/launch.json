@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "fliq-dev",
+      "runtimeExecutable": "C:\\Users\\Ymstt\\scoop\\apps\\nodejs-lts\\current\\npm.cmd",
+      "runtimeArgs": ["run", "dev", "--", "--port", "5173", "--strictPort"],
+      "port": 5173
+    }
+  ]
+}

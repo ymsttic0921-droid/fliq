@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#f6f7fb" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>fliq</title>
+    <!--
+      Critical CSS is inlined so the full-screen skeleton and the memo field
+      paint on the very first frame, before any JS has downloaded.
+    -->
+    <style>
+      :root { --bg: #f6f7fb; --ink: #0f1222; }
+      html, body { margin: 0; background: var(--bg); color: var(--ink); }
+      body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Noto Sans JP", "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+      .boot { max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 14px) 16px 24px; box-sizing: border-box; }
+      .boot * { box-sizing: border-box; }
+      .bk { background: linear-gradient(90deg, rgba(15,18,34,.06) 0%, rgba(15,18,34,.11) 40%, rgba(15,18,34,.06) 80%); background-size: 300% 100%; animation: bkShimmer 1.4s ease-in-out infinite; border-radius: 999px; }
+      @keyframes bkShimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
+      .boot-head { display: flex; justify-content: space-between; align-items: center; height: 44px; }
+      .boot-glass { background: rgba(255,255,255,.7); border: 1px solid rgba(255,255,255,.9); box-shadow: 0 8px 32px rgba(40,50,110,.08); border-radius: 26px; }
+      .boot-composer { margin-top: 12px; padding: 16px 18px 12px; min-height: 112px; }
+      .boot-composer textarea { width: 100%; border: 0; outline: 0; background: transparent; font: inherit; font-size: 17px; line-height: 1.5; resize: none; color: var(--ink); padding: 0; height: 52px; }
+      .boot-tabs { margin-top: 18px; height: 44px; border-radius: 999px; }
+      .boot-card { margin-top: 10px; height: 64px; border-radius: 22px; padding: 22px 18px; }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot" aria-busy="true">
+        <div class="boot-head"><div class="bk" style="width:56px;height:22px"></div><div class="bk" style="width:36px;height:36px"></div></div>
+        <div class="boot-glass boot-composer"><textarea id="boot-input" placeholder="メモ" autofocus aria-label="メモ"></textarea></div>
+        <div class="bk boot-tabs"></div>
+        <div class="boot-glass boot-card"><div class="bk" style="width:72%;height:16px"></div></div>
+        <div class="boot-glass boot-card"><div class="bk" style="width:54%;height:16px"></div></div>
+        <div class="boot-glass boot-card"><div class="bk" style="width:80%;height:16px"></div></div>
+        <div class="boot-glass boot-card"><div class="bk" style="width:40%;height:16px"></div></div>
+        <div class="boot-glass boot-card"><div class="bk" style="width:63%;height:16px"></div></div>
+      </div>
+    </div>
+    <script>
+      // Restore an unsent draft immediately so typing can continue on the first frame.
+      (function () {
+        var el = document.getElementById("boot-input");
+        try { el.value = localStorage.getItem("fliq:draft") || ""; } catch (e) {}
+        el.focus();
+      })();
+    </script>
+    <script type="module" src="/src/client/main.tsx"></script>
+  </body>
+</html>

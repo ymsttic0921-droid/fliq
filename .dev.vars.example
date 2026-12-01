@@ -1,0 +1,4 @@
+GOOGLE_CLIENT_ID=xxxxxxxx.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=xxxxxxxx
+# Local E2E only: enables POST /api/auth/dev-login on localhost. Never set in production.
+DEV_LOGIN=1
